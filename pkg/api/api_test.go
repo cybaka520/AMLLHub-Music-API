@@ -31,32 +31,25 @@ func TestReplaceHTTPtoHTTPS(t *testing.T) {
 }
 
 func TestSearchFormatResponse(t *testing.T) {
-	// 构造一个模拟的搜索原始响应
-	raw := &searchRawResponse{Code: 200}
-	// 通过 JSON 反序列化构造嵌套匿名结构
+	// 构造一个模拟的 cloudsearch/pc 原始响应
+	raw := &searchRawResponse{}
 	body := []byte(`{
 		"code": 200,
-		"data": {
-			"resources": [
+		"result": {
+			"songCount": 2,
+			"songs": [
 				{
-					"resourceType": "song",
-					"baseInfo": {
-						"simpleSongData": {
-							"id": 123,
-							"name": "测试歌曲",
-							"fee": 8,
-							"pop": 95.5,
-							"dt": 180000,
-							"publishTime": 1609459200000,
-							"al": {"id": 1, "name": "测试专辑", "picUrl": "http://p.com/1.jpg"},
-							"ar": [{"id": 10, "name": "歌手A"}, {"id": 11, "name": "歌手B"}],
-							"alia": ["别名1", "别名2"]
-						}
-					},
-					"extInfo": {"starCount": 5}
+					"id": 123,
+					"name": "测试歌曲",
+					"fee": 8,
+					"pop": 95.5,
+					"dt": 180000,
+					"publishTime": 1609459200000,
+					"al": {"id": 1, "name": "测试专辑", "picUrl": "http://p.com/1.jpg"},
+					"ar": [{"id": 10, "name": "歌手A"}, {"id": 11, "name": "歌手B"}],
+					"alia": ["别名1", "别名2"]
 				},
-				{"resourceType": "album"},
-				{"resourceType": "song", "baseInfo": {"simpleSongData": {"id": 456, "name": "第二首", "al": {"picUrl": ""}}}}
+				{"id": 456, "name": "第二首", "al": {"picUrl": ""}}
 			]
 		}
 	}`)
@@ -71,8 +64,11 @@ func TestSearchFormatResponse(t *testing.T) {
 	if res.Code != 200 {
 		t.Fatalf("Code = %d", res.Code)
 	}
+	if res.Error != "" {
+		t.Errorf("成功响应不应带 Error, got %q", res.Error)
+	}
 	if len(res.Data) != 2 {
-		t.Fatalf("应过滤出 2 首 song, got %d", len(res.Data))
+		t.Fatalf("应返回 2 首 song, got %d", len(res.Data))
 	}
 	first := res.Data[0]
 	if first.ID != 123 || first.Name != "测试歌曲" {
@@ -93,8 +89,38 @@ func TestSearchFormatResponse(t *testing.T) {
 	if first.Duration != "03:00" {
 		t.Errorf("时长 = %q", first.Duration)
 	}
-	if first.StarCount != 5 {
-		t.Errorf("StarCount = %d", first.StarCount)
+	if first.PicURL != "http://p.com/1.jpg" {
+		t.Errorf("封面 = %q", first.PicURL)
+	}
+	if first.StarCount != 0 {
+		t.Errorf("cloudsearch 不返回收藏数, StarCount = %d", first.StarCount)
+	}
+}
+
+func TestSearchFormatResponseUpstreamError(t *testing.T) {
+	raw := &searchRawResponse{}
+	body := []byte(`{"code":400,"message":"搜索结果空，请稍后重试"}`)
+	if err := json.Unmarshal(body, raw); err != nil {
+		t.Fatalf("反序列化失败: %v", err)
+	}
+
+	res := (&SearchAPI{}).formatResponse(raw)
+
+	if res.Code != 400 {
+		t.Fatalf("Code = %d, want 400", res.Code)
+	}
+	if res.Error != "搜索结果空，请稍后重试" {
+		t.Errorf("Error = %q, 期望透传上游 message", res.Error)
+	}
+	if len(res.Data) != 0 {
+		t.Errorf("错误响应不应带数据, got %d", len(res.Data))
+	}
+}
+
+func TestSearchFormatResponseUpstreamErrorWithoutMessage(t *testing.T) {
+	res := (&SearchAPI{}).formatResponse(&searchRawResponse{Code: 301})
+	if res.Error == "" {
+		t.Error("上游未给 message 时应兜底生成 Error")
 	}
 }
 
